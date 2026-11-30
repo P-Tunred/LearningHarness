@@ -19,6 +19,12 @@ Im Terminal (einmalig; `root@<server-ip>` = dein SSH-Login zum Hermes-Server):
 ~/LearningHarness/integrations/mac/install-launcher.sh root@<server-ip>
 ```
 
+Als `<server-ip>` die **Tailscale-Adresse** des Servers nehmen (`tailscale status`),
+nicht die öffentliche IP. Alle anderen Verbindungen vom Mac zum Server laufen
+über Tailscale; mit zwei Adressen bricht bei einer Änderung nur ein Teil, und
+SSH müsste aus dem Internet erreichbar bleiben. Schon eingerichtet? Dann reicht
+es, `LH_HERMES_SSH` in `~/.config/learnharness/launcher.env` zu ändern.
+
 Das Skript prüft die SSH-Verbindung (muss ohne Passwort gehen), merkt sich
 Ordner, Server und den Pfad zu `node`/`npm`
 (`~/.config/learnharness/launcher.env`) und legt das Symbol in

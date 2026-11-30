@@ -3,7 +3,8 @@
 # Run once in Terminal, from anywhere:
 #   ~/LearningHarness/integrations/mac/install-launcher.sh root@<server-ip>
 # The argument is the SSH login of the server where Hermes runs (leave it out
-# when Hermes runs on this Mac). Then drag the icon into the Dock.
+# when Hermes runs on this Mac). Use the server's Tailscale address, like every
+# other Mac→server connection, not its public IP. Then drag the icon into the Dock.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
