@@ -22,6 +22,27 @@ if [ -z "$py" ]; then
 		if has_hermes "$candidate"; then py="$candidate"; break; fi
 	done
 fi
+# Newer Hermes (on the server since the update of 2026-11-27): `hermes` is a launcher
+# script, not a Python entry point, and its dependencies live in a generated
+# environment whose path changes with every update. Hermes publishes how to start
+# its runtime (`hermes --print-runtime-command`); reuse that bootstrap and run the
+# script inside it instead of guessing paths.
+RUN_IN_HERMES_RUNTIME='
+import json, os, sys
+cmd = json.loads(sys.argv[1])
+script, args = sys.argv[2], sys.argv[3:]
+entry = "runpy.run_module("
+if len(cmd) < 3 or cmd[-2] != "-c" or entry not in cmd[-1]:
+    sys.exit("run-with-hermes: unknown output of hermes --print-runtime-command")
+boot = cmd[-1][: cmd[-1].index(entry)]
+code = boot + "sys.argv[:] = %r; runpy.run_path(%r, run_name=\"__main__\")" % ([script, *args], script)
+os.execv(cmd[0], [*cmd[:-1], code])
+'
+if [ -z "$py" ] && [ -n "${hermes_bin:-}" ] && command -v python3 >/dev/null \
+	&& runtime="$("$hermes_bin" --print-runtime-command 2>/dev/null)"; then
+	script="$1"; shift
+	exec python3 -c "$RUN_IN_HERMES_RUNTIME" "$runtime" "$here/$script" "$@"
+fi
 if [ -z "$py" ]; then
 	echo "Could not find the Python of your Hermes installation." >&2
 	echo "Set it explicitly, e.g.: HERMES_PYTHON=/path/to/hermes/venv/bin/python $0" >&2
