@@ -68,3 +68,28 @@ Prüfen bzw. sofort kopieren:
 ```bash
 ~/LearningHarness/integrations/mac/subject-sync.sh once
 ```
+
+## Backup der LearnHarness-Daten
+
+`data/` (Chats, Graph, Fächer, Lernzeit) liegt sonst nur auf dieser Platte.
+`backup-data.sh` packt jeden Abend um 21:15 `data/` und
+`~/.config/learnharness` nach Google Drive:
+`Meine Ablage/Backups/LearnHarness/learnharness-JJJJ-MM-TT.tar.gz`
+(eins pro Tag, 30 Tage lang). Schläft der Mac um 21:15, läuft es nach dem
+Aufwachen. Der Ordner `Backups/LearnHarness` wird vom Server-Backup angelegt;
+fehlt er, bricht das Skript mit einer Meldung ab, statt einen zweiten
+anzulegen. Der Server-Fehlermelder schreibt per Telegram, wenn drei Tage lang
+kein neues Backup in Drive ankam.
+
+Einmal einrichten:
+
+```bash
+~/LearningHarness/integrations/mac/install-backup.sh
+```
+
+Log: `~/Library/Logs/learnharness-backup.log`. Zurückholen: LearnHarness
+schließen, Archiv aus Drive holen, dann
+`tar -xzf learnharness-….tar.gz -C ~/LearningHarness data` (nur `data/`;
+die Einstellungen liegen im Archiv unter `learnharness/` und gehören nach
+`~/.config/`). Tests:
+`integrations/mac/test-backup-data.sh`.
