@@ -14,12 +14,17 @@
  * with the time of the last input; the server ends the run on its own
  * after sleep, quit, or 20 min without input (asking "Still there?" at
  * 15). Rules: src/core/study-timer.ts. English like the rest of the app.
+ *
+ * Mac integration (fork addition, 2026-12-07): in the desktop app input in
+ * ANY app counts (window.lh.systemIdleSeconds), the timer is mirrored into
+ * the menu bar item and runs its menu clicks, and "Still there?" asks for
+ * the brief screen flash while LearnHarness is in the background.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { BEAT_MS, IDLE_ASK_MS, kbdEventForAction } from "@/src/core";
+import { BEAT_MS, IDLE_ASK_MS, kbdEventForAction, latestActivity } from "@/src/core";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 
@@ -86,6 +91,18 @@ function clock(ms: number): string {
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const minutesOf = (ms: number) => Math.round(ms / 60_000);
 
+/** What the menu bar item shows (electron/tray.cjs checks the shape again). */
+function traySnapshot(v: TimerView) {
+	return {
+		running: v.running,
+		subject: v.subject,
+		sessionMs: v.summary.sessionMs,
+		todayMs: v.summary.todayTotalMs,
+		bySubject: v.summary.todayBySubject.map(({ subject, ms }) => ({ subject, ms })),
+		canSave: v.running || v.unsavedMs + v.unsavedNoSubjectMs > 0,
+	};
+}
+
 const chatIdFrom = (pathname: string | null) => /^\/chat\/([^/]+)$/.exec(pathname ?? "")?.[1] ?? null;
 
 function useStudyTimer(chatId: string | null) {
@@ -148,13 +165,32 @@ function useStudyTimer(chatId: string | null) {
 		};
 	}, []);
 
+	// Input in other apps counts too (desktop app only): the shell reports
+	// how long the whole machine has been without input. Asked before every
+	// beat, so reading in Preview for 20 min neither asks nor pauses.
+	const senseMachine = useCallback(async () => {
+		try {
+			const idle = await window.lh?.systemIdleSeconds?.();
+			activeAt.current = latestActivity(activeAt.current, Date.now(), idle);
+		} catch {
+			// Browser build or shell error: the window's own input stands.
+		}
+	}, []);
+
 	// Heartbeat while running. After sleep the first beat arrives late and
 	// the server pauses the run at the last beat.
 	useEffect(() => {
 		if (!running) return;
-		const id = setInterval(() => void post({ action: "beat", activeAt: activeAt.current + skew.current }), BEAT_MS);
+		const id = setInterval(() => {
+			void senseMachine().then(() => post({ action: "beat", activeAt: activeAt.current + skew.current }));
+		}, BEAT_MS);
 		return () => clearInterval(id);
-	}, [running, post]);
+	}, [running, post, senseMachine]);
+
+	// The menu bar item mirrors every new view (at least once per beat).
+	useEffect(() => {
+		if (view) window.lh?.studyTimer?.publish(traySnapshot(view));
+	}, [view]);
 
 	// Re-render every second while running (the clock), and so the idle
 	// question appears on time between beats.
@@ -215,6 +251,18 @@ export function StudyTimer() {
 		window.addEventListener(name, onKbd);
 		return () => window.removeEventListener(name, onKbd);
 	}, [toggle]);
+	// Menu bar item clicks run exactly like the buttons here.
+	useEffect(() => window.lh?.studyTimer?.onAction((action) => {
+		if (action === "toggle") toggle();
+		else if (action === "save") void saveSession();
+	}), [toggle, saveSession]);
+	// "Still there?" just appeared: flash once if LearnHarness is behind
+	// other windows (main decides: switch, focus, cooldown).
+	const askedIdle = useRef(false);
+	useEffect(() => {
+		if (askIdle && !askedIdle.current) window.lh?.attention?.("idle-ask");
+		askedIdle.current = askIdle;
+	}, [askIdle]);
 
 	if (!view) return null;
 	const target = chatId ?? view.chatId;

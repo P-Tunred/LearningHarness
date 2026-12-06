@@ -336,9 +336,11 @@ Rest der App („No subject“, „Still there?“).
 - **Pausen von selbst**: Das Fenster meldet sich alle 30 s. Bleibt das länger
   als 3 Minuten aus (Ruhezustand, App beendet, Absturz), endet das Stück beim
   letzten Lebenszeichen; nach dem Aufwachen bleibt er pausiert, ohne zu
-  fragen. Nach 15 Minuten ohne Eingabe oder Scrollen im Fenster fragt er
-  leise „Still there?“; ohne Antwort pausiert er nach weiteren 5 Minuten und
-  bucht die Leerlaufzeit nicht (das Stück endet bei der letzten Eingabe).
+  fragen. Nach 15 Minuten ohne Eingabe oder Scrollen fragt er leise „Still
+  there?“; ohne Antwort pausiert er nach weiteren 5 Minuten und bucht die
+  Leerlaufzeit nicht (das Stück endet bei der letzten Eingabe). In der
+  Desktop-App zählt dabei jede Eingabe am ganzen Mac, nicht nur im Fenster
+  (siehe 5b).
 - **Pause und Save** (Paul, 2026-10-31): Pause ist eine Unterbrechung. Save
   beendet die Lernsitzung: der Timer pausiert, und die noch nicht
   gespeicherte Zeit wird zu gespeicherten Sitzungen, je Tag und Fach eine,
@@ -383,6 +385,43 @@ Rest der App („No subject“, „Still there?“).
   `src/core/keyboard.ts`, Export in `src/core/brain-export.ts`. Tests:
   `tests/study-timer.test.ts`, `tests/study-timer-sync.test.ts`, Export in
   `tests/brain-export.test.ts`, Tempo in `tests/exam-progress.test.ts`.
+
+### 5b. Mac: Aktivität, Menüleiste, Aufblinken (2026-12-07)
+
+Drei kleine Verbindungen zum Mac, alle **ohne macOS-Rechte**
+(Machbarkeit und Tests: Brain-Seite
+`wiki/themen/learnharness-mac-integration.md`).
+
+- **Lernen in anderen Apps zählt**: Vor jedem Lebenszeichen fragt der Timer,
+  wie lange am ganzen Mac niemand Maus oder Tastatur benutzt hat
+  (`powerMonitor.getSystemIdleTime()`, nur eine Zahl, kein Inhalt). Wer
+  20 Minuten in Vorschau ein PDF liest und scrollt, wird nicht mehr gefragt
+  und nicht pausiert. Ist der Mac wirklich still, pausiert er wie bisher.
+  Im Browser-Build fehlt die Brücke; dann zählt nur das Fenster.
+- **Menüleiste** (nur macOS): Stoppuhr-Symbol, daneben Fach und Zeit der
+  laufenden Session („INTSEC 42:10“, pausiert mit ⏸). Das Menü zeigt heute
+  gesamt und je Fach, Start / Pause / Resume, Save session, „Open
+  LearnHarness“ und den Schalter fürs Aufblinken. Das Fenster bleibt der
+  Besitzer des Timers: Es schickt seinen Stand bei jeder Änderung, die
+  Menüleiste zählt dazwischen selbst weiter, und Menü-Klicks laufen im
+  Fenster wie die eigenen Knöpfe. Ist kein Fenster offen, zeigt sie nur das
+  Symbol (ohne Fenster kein Lebenszeichen, also keine laufende Uhr).
+- **Aufblinken** (nur macOS): Ist LearnHarness im Hintergrund, leuchtet der
+  Bildschirm einmal 0,18 s weiß auf, wenn eine Antwort fertig ist
+  (`turn-settled`) oder der Timer „Still there?“ fragt. Nicht, wenn
+  LearnHarness vorne ist; höchstens einmal in 4 s (jedes offene Fenster
+  meldet dieselbe Antwort). Es nimmt keinen Fokus und holt das Fenster nicht
+  nach vorn. Schalter im Menüleisten-Menü, gespeichert in
+  `mac-integration.json` im userData-Ordner (Standard: an).
+  Benachrichtigungen anderer Apps sieht LearnHarness nicht — das lässt macOS
+  nicht zuverlässig zu.
+- Code: `electron/tray.cjs` (Titel, Menü, Prüfung des Stands),
+  `electron/attention.cjs` (Blinken, Regeln, Schalter), Verdrahtung in
+  `electron/main.cjs` (`setupMacIntegration`), Brücke in
+  `electron/preload.cjs` (`systemIdleSeconds`, `studyTimer`, `attention`),
+  `latestActivity` in `src/core/study-timer.ts`, `components/study-timer.tsx`,
+  `components/mac-attention.tsx`, Symbol `electron/assets/trayTemplate*.png`.
+  Tests: `tests/mac-integration.test.ts`.
 
 ## Diese Version starten (zum Ausprobieren)
 

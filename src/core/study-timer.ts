@@ -50,6 +50,18 @@ export const BEAT_MS = 30 * 1000;
  *  throttles hidden windows to about one timer per minute, so this must
  *  stay well above a minute. */
 export const STALE_MS = 3 * 60 * 1000;
+/**
+ * The last input anywhere on the Mac (fork addition, Paul 2026-12-07):
+ * reading a PDF in Preview or a page in the browser is learning too, but
+ * the window only hears its own input. The desktop shell reports how long
+ * the whole machine has had no input; the newer of the two counts. Without
+ * a usable report (browser build, error) the window's own input stands.
+ */
+export function latestActivity(windowActiveAt: number, now: number, systemIdleSeconds: unknown): number {
+	if (typeof systemIdleSeconds !== "number" || !Number.isFinite(systemIdleSeconds) || systemIdleSeconds < 0) return windowActiveAt;
+	return Math.min(now, Math.max(windowActiveAt, now - systemIdleSeconds * 1000));
+}
+
 /** Closed pieces kept (oldest dropped first) — years of normal use. */
 const MAX_PIECES = 20_000;
 /** Pieces shorter than this are noise (a switch right after a start). */

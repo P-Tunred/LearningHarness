@@ -24,13 +24,15 @@
  *     would shadow every settings-page key change until restart.
  */
 
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell } = require("electron");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
+const { createStudyTray } = require("./tray.cjs");
+const { flashScreen, readFlashSetting, shouldFlash, writeFlashSetting } = require("./attention.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -143,6 +145,8 @@ let subscriptionChild = null;
 let desktopAPISecret = null;
 let reopenWindow = null;
 const trustedAppWindows = new Set();
+/** Menu bar item (fork addition, macOS only) — see setupMacIntegration. */
+let studyTray = null;
 
 // A GUI shell must never die to a stray exception (EPIPE dialogs, a race
 // in an event handler): the window + child server are the product, and
@@ -360,7 +364,11 @@ function createWindow(url) {
 	});
 
 	trustedAppWindows.add(win);
-	win.once("closed", () => trustedAppWindows.delete(win));
+	win.once("closed", () => {
+		trustedAppWindows.delete(win);
+		// No window, no heartbeat: the menu bar item stops showing a clock.
+		if (trustedAppWindows.size === 0) studyTray?.clear();
+	});
 	const allowedOrigin = () => new URL(url).origin;
 	// Deny-by-default; the ONLY grants are media (mic/STT groundwork) and
 	// clipboard-sanitized-write — the copy affordances in the transcript
@@ -652,6 +660,78 @@ function installMenu() {
 	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+/**
+ * Mac integration (fork addition, Paul 2026-12-07; brain page
+ * wiki/themen/learnharness-mac-integration.md). None of it needs a macOS
+ * permission:
+ *   - "lh:system-idle": seconds since the last input anywhere on the
+ *     machine (powerMonitor), so the study timer counts reading in Preview
+ *     or the browser as being there. A number only, never what was typed.
+ *   - the menu bar item (electron/tray.cjs) mirrors the window's study
+ *     timer and sends its menu clicks back to the window;
+ *   - "lh:attention": a brief screen flash (electron/attention.cjs) when
+ *     LearnHarness has something for Paul while it is in the background.
+ * All channels accept only the trusted app window's main frame.
+ */
+function setupMacIntegration(origin) {
+	const fromApp = (event) => trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) && trustedSender(event, origin, BrowserWindow);
+	const appWindows = () => [...trustedAppWindows].filter((win) => !win.isDestroyed());
+	ipcMain.handle("lh:system-idle", (event) => (fromApp(event) ? powerMonitor.getSystemIdleTime() : null));
+	if (process.platform !== "darwin") return;
+
+	const settingsFile = path.join(app.getPath("userData"), "mac-integration.json");
+	let flashEnabled = readFlashSetting(settingsFile);
+	let lastFlashAt = 0;
+	const showApp = () => {
+		const win = appWindows()[0];
+		if (!win) return void reopenWindow?.();
+		if (win.isMinimized()) win.restore();
+		win.show();
+		app.focus({ steal: true });
+	};
+	const sendAction = (action) => {
+		const wins = appWindows();
+		(wins.find((win) => win.isFocused()) ?? wins[0])?.webContents.send("lh:study-timer:action", action);
+	};
+	try {
+		studyTray = createStudyTray({
+			Tray,
+			Menu,
+			nativeImage,
+			iconPath: path.join(__dirname, "assets", "trayTemplate.png"),
+			actions: {
+				toggle: () => sendAction("toggle"),
+				save: () => sendAction("save"),
+				open: showApp,
+				setFlash: (on) => {
+					flashEnabled = on;
+					writeFlashSetting(settingsFile, on);
+					studyTray?.refresh();
+				},
+			},
+			isFlashEnabled: () => flashEnabled,
+			hasWindow: () => appWindows().length > 0,
+		});
+	} catch (err) {
+		log(`menu bar item unavailable: ${err?.message ?? err}`);
+	}
+	ipcMain.on("lh:study-timer:state", (event, snapshot) => {
+		if (fromApp(event)) studyTray?.update(snapshot);
+	});
+	ipcMain.on("lh:attention", (event, reason) => {
+		if (!fromApp(event)) return;
+		const now = Date.now();
+		const appFocused = appWindows().some((win) => win.isFocused());
+		if (!shouldFlash({ reason, enabled: flashEnabled, appFocused, now, lastAt: lastFlashAt })) return;
+		lastFlashAt = now;
+		try {
+			flashScreen({ BrowserWindow, screen });
+		} catch (err) {
+			log(`flash failed: ${err?.message ?? err}`);
+		}
+	});
+}
+
 async function main() {
 	app.on("window-all-closed", () => {
 		chatgpt?.pause();
@@ -765,6 +845,8 @@ async function main() {
 		const target = SIDEBAR_AUTOCLOSE;
 		if (width < target) win.setBounds({ x, y, width: target, height });
 	});
+	setupMacIntegration(new URL(url).origin);
+
 	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();

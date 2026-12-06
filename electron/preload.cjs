@@ -27,6 +27,14 @@
  *   window.lh.onOpenSettings(cb) — menu navigation, buffered until React
  *   subscribes after a window is reopened. Browser builds have no bridge.
  *
+ *   Mac integration (fork addition, 2026-12-07):
+ *   window.lh.systemIdleSeconds() — seconds since the last input anywhere
+ *   on the machine (no content, no permission), so the study timer counts
+ *   reading in other apps. window.lh.studyTimer.publish(snapshot) mirrors
+ *   the timer into the menu bar item; onAction(cb) receives its menu clicks
+ *   ("toggle" | "save"). window.lh.attention(reason) asks for the brief
+ *   screen flash; main decides (switch, focus, cooldown).
+ *
  * Channel names are mirrored in electron/main.cjs — keep them in sync.
  */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
@@ -91,6 +99,16 @@ contextBridge.exposeInMainWorld("lh", {
 	installUpdate: () => ipcRenderer.send("lh:update-install"),
 	getUpdateState: () => ipcRenderer.invoke("lh:update:get"),
 	checkForUpdates: () => ipcRenderer.invoke("lh:update:check"),
+	systemIdleSeconds: () => ipcRenderer.invoke("lh:system-idle"),
+	studyTimer: {
+		publish: (snapshot) => ipcRenderer.send("lh:study-timer:state", snapshot),
+		onAction: (cb) => {
+			const listener = (_event, action) => cb(action);
+			ipcRenderer.on("lh:study-timer:action", listener);
+			return () => ipcRenderer.removeListener("lh:study-timer:action", listener);
+		},
+	},
+	attention: (reason) => ipcRenderer.send("lh:attention", reason),
 	onOpenSettings: (cb) => {
 		openSettingsListener = cb;
 		if (pendingOpenSettings !== null) {

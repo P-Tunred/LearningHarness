@@ -9,6 +9,7 @@ import type { ChatDeleteMode } from "@/src/core";
 import { DumbbellIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { StudyTimer } from "@/components/study-timer";
+import { MacAttention } from "@/components/mac-attention";
 import { ExamNotch } from "@/components/exam-notch";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -85,6 +86,15 @@ declare global {
 			checkForUpdates?: () => Promise<void>;
 			installUpdate?: () => void;
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
+			/** Mac integration (fork): seconds since the last input on the whole machine. */
+			systemIdleSeconds?: () => Promise<number | null>;
+			/** Mac integration (fork): mirror the study timer into the menu bar item; its clicks come back. */
+			studyTimer?: {
+				publish: (snapshot: unknown) => void;
+				onAction: (cb: (action: string) => void) => () => void;
+			};
+			/** Mac integration (fork): ask for the brief screen flash (main decides). */
+			attention?: (reason: "turn-settled" | "idle-ask") => void;
 		};
 	}
 }
@@ -968,6 +978,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 			<FilePathDropZone className="relative min-w-0 flex-1">{children}</FilePathDropZone>
 			{/* Study timer (fork addition): floating, bottom right. */}
 			<StudyTimer />
+			{/* Flash on a finished answer while in the background (fork addition). */}
+			<MacAttention />
 			{/* Exam progress notch (fork addition): top centre, folds open.
 			    After the content on purpose: a no-drag carve-out only
 			    subtracts drag regions earlier in the DOM. */}
