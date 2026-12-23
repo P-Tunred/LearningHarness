@@ -91,6 +91,19 @@ class Routing(unittest.TestCase):
         self.assertEqual(hp.backend_for("GLM-4.7", {}), "zai", "unlisted GLM ids still go to Z.AI")
         self.assertEqual(hp.backend_for("gpt-6-astra", {}), "codex")
 
+    def test_silence_about_thinking_means_off_for_glm(self):
+        import hermes_proxy as hp
+        body = {"model": "glm-5.4", "messages": [{"role": "user", "content": "Grüße"}], "stream": True}
+        sent = json.loads(hp.zai_payload(body, json.dumps(body).encode()))
+        self.assertEqual(sent, {**body, "thinking": {"type": "disabled"}})
+        self.assertNotIn("thinking", body, "the caller's body stays untouched")
+
+    def test_an_explicit_thinking_choice_is_passed_through_unchanged(self):
+        import hermes_proxy as hp
+        for choice in ({"thinking": {"type": "enabled"}}, {"reasoning_effort": "high"}):
+            raw = json.dumps({"model": "glm-5.4", "messages": [], **choice}).encode()
+            self.assertIs(hp.zai_payload(json.loads(raw), raw), raw)
+
     def test_model_suffix_alias(self):
         out = cp.chat_to_responses({"model": "gpt-5.6-sol-900k", "messages": []})
         self.assertIn(out["model"], ("gpt-5.6-sol", "gpt-5.6-sol-900k"))  # stripped where Hermes knows the alias

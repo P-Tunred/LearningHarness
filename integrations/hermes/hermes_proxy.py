@@ -5,7 +5,8 @@ both subscriptions Hermes manages on one URL and routes each request by its
 model:
 
     GPT models  → codex_proxy.py's translation to the Codex backend (Hermes' ChatGPT login)
-    GLM models  → passed through unchanged to Z.AI (Hermes' Z.AI key, see zai_proxy.py)
+    GLM models  → passed through to Z.AI (Hermes' Z.AI key, see zai_proxy.py),
+                  with thinking switched off unless the request asks for it
 
 A subscription that is not set up in Hermes is simply left out of the model
 list. Run with Hermes' Python (``start-hermes-proxy.sh``); binds 127.0.0.1.
@@ -49,6 +50,16 @@ def backend_for(model: str, routes: dict[str, str]) -> str:
     if model in routes:
         return routes[model]
     return "zai" if model.lower().startswith("glm") else "codex"
+
+
+def zai_payload(body: dict, raw: bytes) -> bytes:
+    """The request to send to Z.AI. LearnHarness sends nothing when its thinking
+    level is off, but GLM reads silence as "think": 80 % of what glm-5.4 wrote
+    was thinking and answers took three times as long (measured 2026-12-23).
+    So silence becomes an explicit off; an explicit choice passes unchanged."""
+    if "thinking" in body or body.get("reasoning_effort"):
+        return raw
+    return json.dumps({**body, "thinking": {"type": "disabled"}}, ensure_ascii=False).encode()
 
 
 class Router:
@@ -96,7 +107,7 @@ class Router:
         return data
 
     async def zai_chat(self, request: web.Request, raw: bytes) -> web.StreamResponse:
-        """Forward a Chat Completions request to Z.AI unchanged (stream preserved)."""
+        """Forward a prepared Chat Completions request to Z.AI (stream preserved)."""
         session = request.app["session"]
         try:
             cred = self.zai.get_credential()
@@ -144,7 +155,7 @@ def build_app() -> web.Application:
         if not isinstance(body, dict) or not body.get("model"):
             return codex._error(400, "model is required")
         if backend_for(str(body["model"]), router.routes) == "zai":
-            return await router.zai_chat(request, raw)
+            return await router.zai_chat(request, zai_payload(body, raw))
         return await codex.codex_chat(request, body)
 
     return codex.build_app(models_handler=handle_models, chat_handler=handle_chat)
