@@ -34,9 +34,15 @@ Läuft Hermes auf diesem Mac, das Argument weglassen.
 
 ## Gut zu wissen
 
-- Läuft im Entwicklungsmodus (`npm run desktop:dev`): der erste Start nach
-  einem Update dauert etwas länger. Daten liegen getrennt von der
-  installierten Original-App (Profil `LearnHarness-dev`).
+- Läuft als fertig gebaute Version. Nur wenn sich der Code geändert hat, baut
+  das Startsymbol sie neu (`app-build.sh`); dieser Start dauert ein bis zwei
+  Minuten länger. Klappt das Bauen nicht, startet LearnHarness im langsameren
+  Entwicklungsmodus.
+- Die App ist nur auf diesem Mac erreichbar (`127.0.0.1`), nicht im WLAN.
+- Lern-Daten liegen in `data/` im Repo, Fenster-Einstellungen im Profil
+  `LearnHarness-dev`, getrennt von der installierten Original-App.
+- Tests: `integrations/mac/test-app-build.sh` und
+  `integrations/mac/test-start-learnharness.sh` (nur Wegwerf-Ordner).
 - Ohne Internet startet die vorhandene Version; ohne Server-Verbindung startet
   LearnHarness trotzdem (dann eben ohne Hermes-Modelle).
 - Probleme? Log: `~/Library/Logs/LearnHarness-launcher.log`

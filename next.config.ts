@@ -4,7 +4,13 @@ import { MAX_IMPORT_BODY_BYTES } from "./lib/notes-import-limits.ts";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string; homepage: string };
 
+// Set by the Mac launcher (fork addition, integrations/mac/app-build.sh): the
+// build runs in place from this repo, so it needs no standalone copy, and type
+// checks stay in CI. That keeps the build near one minute on a full Mac.
+const isLocalBuild = process.env.LH_LOCAL_BUILD === "1";
+
 const nextConfig: NextConfig = {
+	typescript: { ignoreBuildErrors: isLocalBuild },
 	// Public build metadata only; no new runtime Electron version API.
 	env: { LH_VERSION: pkg.version, LH_HOMEPAGE: pkg.homepage },
 	// Leave multipart headroom above the 25 MiB file allowance. This is a
@@ -16,7 +22,7 @@ const nextConfig: NextConfig = {
 	// on 127.0.0.1. Harmless for plain web deploys (extra build output).
 	// The manual copies the docs require — public/ and .next/static — are
 	// done by scripts/build-server.mjs.
-	output: "standalone",
+	output: isLocalBuild ? undefined : "standalone",
 	// SAFETY (empirically verified 2026-09-17): without this, output file
 	// tracing sweeps the repo's real data/ — chat records, graph ledgers —
 	// INTO the standalone bundle. A shipped desktop app would carry the

@@ -4,7 +4,8 @@
 #   1. fetch the newest version from GitHub (git pull, quietly)
 #   2. install dependencies, only when they changed
 #   3. open the SSH tunnel to Hermes' proxy on the server (reconnects if it drops)
-#   4. start LearnHarness; quitting it (Cmd+Q) also closes the tunnel
+#   4. build LearnHarness, only when its code changed (app-build.sh)
+#   5. start it; quitting it (Cmd+Q) also stops the server and the tunnel
 # Settings: ~/.config/learnharness/launcher.env (written by install-launcher.sh)
 # Log:      ~/Library/Logs/LearnHarness-launcher.log
 set -u
@@ -23,6 +24,7 @@ echo "=== $(date '+%Y-%m-%d %H:%M:%S') start"
 export PATH="${LH_PATH:-/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin}"
 REPO="${LH_REPO:-$(cd "$(dirname "$0")/../.." && pwd)}"
 PORT="${LH_HERMES_PORT:-8646}"
+APP_PORT="${LH_APP_PORT:-3000}"
 
 notify() {
 	echo "notify: $1"
@@ -41,8 +43,10 @@ notify "LearnHarness startet…"
 
 TUNNEL_PID=""
 SYNC_PID=""
+SERVER_PID=""
+WINDOW_PID=""
 cleanup() {
-	for pid in "$TUNNEL_PID" "$SYNC_PID"; do
+	for pid in "$WINDOW_PID" "$SERVER_PID" "$TUNNEL_PID" "$SYNC_PID"; do
 		if [ -n "$pid" ]; then
 			# Note what the loop runs (ssh, sleep, a copy), stop the loop so it
 			# cannot start another round, then stop what it ran.
@@ -112,5 +116,41 @@ if [ -s "$CONFIG_DIR/subjects.conf" ]; then
 	SYNC_PID=$!
 fi
 
-# 4. LearnHarness (the window opens by itself; Cmd+Q ends everything).
-npm run desktop:dev
+# 4. Build when the code changed. Without a usable build the development mode
+#    still works, only slower.
+# shellcheck source=integrations/mac/app-build.sh
+. "$REPO/integrations/mac/app-build.sh"
+MODE=start
+if ! build_is_current; then
+	notify "Neue Version wird vorbereitet… das dauert ein bis zwei Minuten."
+	if ! ensure_build; then
+		MODE=dev
+		notify "Vorbereiten fehlgeschlagen – LearnHarness startet im langsameren Modus."
+	fi
+fi
+
+# 5. Server, then window. Only this Mac can reach the server (-H 127.0.0.1).
+#    Data and keys stay in the repo, named explicitly: a built app must never
+#    guess them from where its compiled files happen to be.
+if nc -z 127.0.0.1 "$APP_PORT" 2>/dev/null; then
+	notify "Port $APP_PORT ist von einem anderen Programm belegt – LearnHarness kann nicht starten."
+	exit 1
+fi
+LH_LOCAL_BUILD=1 LH_DATA_DIR="$REPO/data" LH_AUTH_FILE="$REPO/auth.json" \
+	node node_modules/next/dist/bin/next "$MODE" -H 127.0.0.1 -p "$APP_PORT" &
+SERVER_PID=$!
+for _ in $(seq 240); do
+	nc -z 127.0.0.1 "$APP_PORT" 2>/dev/null && break
+	kill -0 "$SERVER_PID" 2>/dev/null || break
+	sleep 0.25
+done
+LH_DEV_URL="http://localhost:$APP_PORT" node_modules/.bin/electron . &
+WINDOW_PID=$!
+while kill -0 "$WINDOW_PID" 2>/dev/null; do
+	if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+		notify "LearnHarness wurde unerwartet beendet – Details im Log."
+		exit 1
+	fi
+	sleep 1
+done
+WINDOW_PID=""
