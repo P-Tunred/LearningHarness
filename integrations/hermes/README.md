@@ -67,7 +67,7 @@ Findet ein Skript Hermes nicht, den Python-Pfad deiner Hermes-Installation angeb
 ## Wie es funktioniert
 
 ```
-Z.AI:     LearnHarness → zai_proxy.py   → Z.AI          (unverändert durchgereicht, Hermes' Key)
+Z.AI:     LearnHarness → zai_proxy.py   → Z.AI          (durchgereicht, Hermes' Key; ohne Denk-Wunsch mit Denken aus)
 ChatGPT:  LearnHarness → codex_proxy.py → chatgpt.com   (übersetzt, Hermes' Codex-Login)
 ```
 
