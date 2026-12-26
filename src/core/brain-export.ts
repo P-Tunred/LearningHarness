@@ -21,7 +21,7 @@
  * session and day the larger of the two, never the sum.
  */
 import type { ChatRecord } from "./contracts/chat.ts";
-import { derivePlanStatusesLh } from "./contracts/plan.ts";
+import { derivePlanStatusesLh, type PlanTree } from "./contracts/plan.ts";
 import { questionLedger, type OpenReason } from "./open-questions.ts";
 import type { LhMessage } from "./native-messages.ts";
 import type { DerivedGraph } from "./graph.ts";
@@ -442,6 +442,27 @@ export function timerByDay(pieces: readonly TimerPiece[], since: string): BrainS
 	return out;
 }
 
+/**
+ * The share of a plan that is worked through, 0…1 (Paul, 2026-11-09 and
+ * 2026-12-26). Every step counts ONCE:
+ *  - fully, when he answered a check on it, or answered any question on it
+ *    and the tutor has moved on since;
+ *  - half, while a question on it was only posed or only guessed at.
+ * Before, a step the tutor came back to counted twice: the number ran
+ * ahead, reached 100 % with a step never asked, and fell back when the
+ * tutor moved on. Now it can only rise.
+ */
+export function workedThroughShare(tree: PlanTree, messages: readonly unknown[]): number {
+	if (tree.nodes.length === 0) return 0;
+	const { visited, current } = derivePlanStatusesLh(tree, messages as readonly LhMessage[]);
+	const { answeredNodes, checkedNodes } = questionLedger(messages);
+	let sum = 0;
+	for (const id of new Set(current ? [...visited, current] : visited)) {
+		sum += checkedNodes.has(id) || (visited.has(id) && answeredNodes.has(id)) ? 1 : 0.5;
+	}
+	return Math.min(1, sum / tree.nodes.length);
+}
+
 /** Progress of each exam plan, from its focus sessions. */
 export function summarizeExams(
 	exams: readonly ExamInput[],
@@ -468,13 +489,7 @@ export function summarizeExams(
 			const planNodes = tree?.nodes.length ?? 0;
 			let progress = 0;
 			if (chat && tree && planNodes > 0) {
-				const s = derivePlanStatusesLh(tree, chat.messages as unknown as LhMessage[]);
-				// The step he is on counts half until he answered a question on
-				// it, then fully (Paul, 2026-11-09): otherwise the plan's last
-				// step stays "current" forever and 100 % is out of reach.
-				const answered = questionLedger(chat.messages).answeredNodes;
-				const currentShare = s.current ? (answered.has(s.current) ? 1 : 0.5) : 0;
-				progress = Math.min(1, (s.visited.size + currentShare) / planNodes);
+				progress = workedThroughShare(tree, chat.messages);
 			}
 			const understanding = d && d.graded >= MIN_GRADED_FOR_UNDERSTANDING ? d.correct / d.graded : null;
 			return {

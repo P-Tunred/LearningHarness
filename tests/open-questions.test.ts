@@ -9,10 +9,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { LOW_CONFIDENCE, matchQuestionId, questionLedger } from "../src/core/open-questions.ts";
-import { digestSession, summarizeExams } from "../src/core/brain-export.ts";
-import { derivePlanStatusesLh } from "../src/core/contracts/plan.ts";
+import { digestSession, summarizeExams, workedThroughShare } from "../src/core/brain-export.ts";
 import type { ChatRecord } from "../src/core/contracts/chat.ts";
-import type { LhMessage } from "../src/core/native-messages.ts";
 import { openQuestionsText } from "../src/agent/tools/open-questions.ts";
 import { examTopicPromptNote, topicMissing, topicStatusText } from "../src/core/topic-status.ts";
 
@@ -48,7 +46,7 @@ describe("questionLedger", () => {
 		]);
 		assert.deepEqual(l.open.map((q) => [q.id, q.reason]), [["a", "dontKnow"], ["b", "incorrect"], ["c", "lowConfidence"]]);
 		assert.equal(l.questions, 5, "dismissed answers do not count");
-		assert.equal(l.graded, 4);
+		assert.equal(l.graded, 5, "I don't know counts as not understood (Paul, 2026-12-26)");
 		assert.equal(l.correct, 3);
 		assert.equal(l.open[0]!.question, "Question a?");
 		assert.equal(l.open[0]!.nodeId, "n1");
@@ -109,7 +107,7 @@ describe("questionLedger", () => {
 		assert.equal(fixed.graded, 2, "a and its re-ask count once");
 		assert.equal(fixed.correct, 2, "with the latest answer");
 		const again = questionLedger([...qa("a", { dontKnow: true }), ...qa("r", { correct: false }, { revisits: "a" })]);
-		assert.equal(again.graded, 1, "don't know → wrong: now graded, still open");
+		assert.equal(again.graded, 1, "don't know → wrong: one question, still open");
 		assert.equal(again.correct, 0);
 		assert.deepEqual(again.open.map((q) => [q.id, q.reason]), [["a", "incorrect"]]);
 	});
@@ -135,15 +133,49 @@ describe("questionLedger", () => {
 
 describe("worked through: the step he is on", () => {
 	it("counts fully once a question on it was answered", () => {
-		const s = derivePlanStatusesLh(TEACH.tree!, TEACH.messages as unknown as LhMessage[]);
-		assert.ok(s.current, "the golden session stands on a node");
-		const answered = questionLedger(TEACH.messages).answeredNodes.has(s.current!);
 		const [exam] = summarizeExams(
 			[{ exam: "Test", date: "2026-12-01", focuses: [{ title: "T", weight: null, chatId: TEACH.id }] }],
 			[TEACH],
 		);
-		const expected = Math.round(Math.min(1, (s.visited.size + (answered ? 1 : 0.5)) / TEACH.tree!.nodes.length) * 10_000) / 10_000;
+		const expected = Math.round(workedThroughShare(TEACH.tree!, TEACH.messages) * 10_000) / 10_000;
 		assert.equal(exam!.focuses[0]!.progress, expected);
+	});
+
+	const planChat = (messages: unknown[], nodes = ["n1", "n2", "n3"]) => ({
+		tree: { nodes: nodes.map((id) => ({ id, title: id })), edges: [] } as never,
+		messages,
+	});
+	const share = (messages: unknown[], nodes?: string[]) => {
+		const c = planChat(messages, nodes);
+		return Math.round(workedThroughShare(c.tree, c.messages) * 100);
+	};
+
+	it("counts a step once when the tutor comes back to it", () => {
+		const back = [...qa("a", { correct: true }, { nodeId: "n1" }), ...qa("b", { correct: true }, { nodeId: "n2" }), ...qa("c", { correct: true }, { nodeId: "n1" })];
+		assert.equal(share(back), 67, "two of three steps — n1 is not counted twice");
+	});
+
+	it("never says 100 % while a step was never asked", () => {
+		const nodes = ["n1", "n2", "n3"];
+		const chat = [...qa("a", { correct: true }, { nodeId: "n1" }), ...qa("b", { correct: true }, { nodeId: "n2" }), ...qa("c", { correct: true }, { nodeId: "n1" }), ...qa("d", { correct: true }, { nodeId: "n2" })];
+		assert.equal(share(chat, nodes), 67);
+	});
+
+	it("a prediction alone is half a step until the tutor moves on", () => {
+		const predicted = qa("p", { correct: true }, { nodeId: "n1", type: "predict" });
+		assert.equal(share(predicted), 17, "guessed at, not taught yet");
+		assert.equal(share([...predicted, ...qa("c", { correct: false }, { nodeId: "n1" })]), 33, "a check answered: the step counts");
+		assert.equal(share([...predicted, ...qa("p2", { correct: true }, { nodeId: "n2", type: "predict" })]), 50, "moved on: n1 full, n2 half");
+	});
+
+	it("only ever rises while he learns (golden session, message by message)", () => {
+		let last = 0;
+		for (let i = 1; i <= TEACH.messages.length; i++) {
+			const now = workedThroughShare(TEACH.tree!, TEACH.messages.slice(0, i));
+			assert.ok(now >= last, `fell from ${last} to ${now} at message ${i}`);
+			last = now;
+		}
+		assert.ok(last > 0);
 	});
 
 	it("reaches 100 % when the last step's question is answered", () => {
