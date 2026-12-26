@@ -37,10 +37,12 @@ interface TimerView {
 	activeAt: number | null;
 	askIdle: boolean;
 	stopped: "idle" | "asleep" | null;
+	dailyLinked: boolean;
+	dailyCounts: boolean;
 	choices: string[];
 	unsavedMs: number;
 	unsavedNoSubjectMs: number;
-	saved?: Array<{ subject: string; day: string; minutes: number }>;
+	saved?: Array<{ subject: string; day: string; minutes: number; daily?: true }>;
 	summary: {
 		sessionMs: number;
 		sessionStart: number | null;
@@ -75,7 +77,8 @@ function duration(minutes: number): string {
 function savedNotice(v: TimerView): string {
 	const parts = (v.saved ?? []).map((s) => `${s.subject} ${duration(s.minutes)}`);
 	const missing = Math.round(v.unsavedNoSubjectMs / 60_000);
-	const head = parts.length ? `Saved: ${parts.join(" · ")} — reaches Daily within the hour` : "Nothing new to save";
+	const there = (v.saved ?? []).every((s) => s.daily) ? "Daily has it" : "reaches Daily within a minute";
+	const head = parts.length ? `Saved: ${parts.join(" · ")}, ${there}` : "Nothing new to save";
 	return missing > 0 ? `${head}. ${duration(missing)} without a subject: pick one, then save again.` : head;
 }
 
@@ -218,7 +221,7 @@ function useStudyTimer(chatId: string | null) {
 	const sinceRead = view?.running ? Math.max(0, now - view.now) : 0;
 	const session = view ? view.summary.sessionMs + sinceRead : 0;
 	const today = view ? view.summary.todayTotalMs + sinceRead : 0;
-	const askIdle = !!view?.running && (view.askIdle || Date.now() - activeAt.current >= IDLE_ASK_MS);
+	const askIdle = !!view?.running && !view.dailyCounts && (view.askIdle || Date.now() - activeAt.current >= IDLE_ASK_MS);
 	return { view, error, session, today, sinceRead, askIdle, post, confirmPresence };
 }
 
@@ -455,7 +458,7 @@ function TimerBox({
 					<span className="text-muted-foreground">
 						{sum.sessionStart === null ? "not started" : `since ${hhmm(sum.sessionStart)}`}
 						{" · "}
-						{view.running ? <span className="text-green-500">running</span> : sum.sessionStart === null ? "press Start" : "paused"}
+						{view.running ? <span className="text-green-500">{view.dailyCounts ? "running, Daily too" : "running"}</span> : sum.sessionStart === null ? "press Start" : "paused"}
 					</span>
 				</span>
 				<span className="flex items-baseline gap-2 text-muted-foreground">

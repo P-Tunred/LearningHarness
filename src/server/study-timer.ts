@@ -24,6 +24,8 @@ import {
 	saveEarlierDays,
 	settle,
 	start,
+	startFromDaily,
+	markDaily,
 	subjectChoices,
 	subjectForChat,
 	switchContext,
@@ -35,6 +37,7 @@ import {
 	type TimerSummary,
 } from "../core/study-timer.ts";
 import { configuredBrainFolder, usableFolder } from "./brain-folder.ts";
+import { dailyLinked, ensureDailyLink, tellDaily, type DailyClock } from "./daily-link.ts";
 import { examOverviews } from "./exam-plans.ts";
 import { stores } from "./stores.ts";
 
@@ -81,12 +84,15 @@ export interface TimerView {
 	askIdle: boolean;
 	/** Why the last run ended on its own (shown once, quietly). */
 	stopped: "idle" | "asleep" | null;
+	/** Daily's clock is connected; and whether it counts the running time. */
+	dailyLinked: boolean;
+	dailyCounts: boolean;
 	choices: string[];
 	/** Time not saved yet, ms: with a subject (Save books it) and without. */
 	unsavedMs: number;
 	unsavedNoSubjectMs: number;
 	/** Only in the answer to Save: what it saved. */
-	saved?: Array<{ subject: string; day: string; minutes: number }>;
+	saved?: Array<{ subject: string; day: string; minutes: number; daily?: true }>;
 	/** Current session, today and saved sessions (the expanded box). */
 	summary: TimerSummary;
 	now: number;
@@ -102,8 +108,10 @@ function view(state: TimerState, now: number, sources: SubjectSources): TimerVie
 		todayMs: todayForSubject(state, now, shown.subject),
 		runningSince: state.running?.start ?? null,
 		activeAt: state.running?.activeAt ?? null,
-		askIdle: !!state.running && now - state.running.activeAt >= IDLE_ASK_MS,
+		askIdle: !!state.running && !state.running.daily && now - state.running.activeAt >= IDLE_ASK_MS,
 		stopped: state.stopped ?? null,
+		dailyLinked: dailyLinked(),
+		dailyCounts: !!state.running?.daily,
 		choices: subjectChoices(sources),
 		unsavedMs: unsaved.withSubject,
 		unsavedNoSubjectMs: unsaved.withoutSubject,
@@ -125,16 +133,52 @@ function commit(before: TimerState, after: TimerState): void {
 	if (runChanged) emit("study-timer-changed", {});
 }
 
+/** What Daily hears after a click or a chat switch here. A run that ended on
+ *  its own (sleep, quit) is not a click: Daily decides for itself then. */
+function tell(before: TimerState, after: TimerState, clicked: "pause" | "save" | null, now: number): void {
+	if (clicked) return tellDaily({ zustand: clicked === "save" ? "aus" : "steht", am: now });
+	const r = after.running;
+	if (r?.subject && before.running?.start !== r.start) tellDaily({ zustand: "laeuft", fach: r.subject, am: r.start });
+}
+
+/** Daily's clock changed, or answered: follow it (src/server/daily-link.ts).
+ *  Also the heartbeat of a shared run, so it outlives a throttled window.
+ *  An answer that brings nothing `fresh` only wakes a run that slept: it must
+ *  not undo what Paul does here on a subject Daily does not know. */
+export function followDaily(clock: DailyClock | null, fresh = true, now = Date.now()): void {
+	const before = readTimerState();
+	let state = saveEarlierDays(settle(before, now), now);
+	if (clock && !fresh && !(clock.zustand === "laeuft" && !state.running && state.stopped === "asleep")) clock = null;
+	if (clock?.zustand === "laeuft" && clock.bestaetigt && clock.fach) {
+		if (!state.running || clock.von === "daily") state = startFromDaily(state, now, clock.fach, subjectChoices(subjectSources(state)), clock.am);
+		else state = markDaily(state, clock.am);
+	} else if (clock?.zustand === "steht" && state.running) {
+		state = pause(state, Math.max(state.running.start, Math.min(now, clock.am)));
+	} else if (clock?.zustand === "aus" && clock.von === "daily" && (state.running?.daily || state.pieces.some((p) => p.daily && p.savedAt === undefined))) {
+		state = save(state, now);
+	}
+	if (state.running?.daily) state = beat(state, now, now);
+	commit(before, state);
+}
+
+/** The run to report when Daily's server has forgotten (restart). */
+export function runningForDaily(): { fach: string; am: number } | null {
+	const r = readTimerState().running;
+	return r?.subject ? { fach: r.subject, am: r.start } : null;
+}
+
 /** GET: the timer for the chat on screen (null = not in a chat). A read
  *  also settles a run that missed its heartbeats (sleep, quit, crash).
  *  The chat on screen is the truth: paused, it is what Start would book;
  *  running (a reload, an app start on another chat), the run moves to it. */
 export function studyTimerView(chatId: string | null, now = Date.now()): TimerView {
+	ensureDailyLink({ follow: followDaily, running: runningForDaily });
 	const before = readTimerState();
 	let state = saveEarlierDays(settle(before, now), now);
 	const sources = subjectSources(state);
 	if (chatId) state = switchContext(state, now, { chatId, subject: subjectForChat(chatId, sources) });
 	commit(before, state);
+	if (before.running) tell(before, state, null, now);
 	return view(state, now, sources);
 }
 
@@ -175,7 +219,8 @@ export function studyTimerAction(input: TimerAction, now = Date.now()): TimerVie
 			const known = state.sessions.length;
 			state = save(state, now);
 			commit(before, state);
-			const saved = state.sessions.slice(known).map(({ subject, day, minutes }) => ({ subject, day, minutes }));
+			tell(before, state, "save", now);
+			const saved = state.sessions.slice(known).map(({ subject, day, minutes, daily }) => ({ subject, day, minutes, ...(daily ? { daily } : {}) }));
 			return { ...view(state, now, subjectSources(state)), saved };
 		}
 		case "switch": {
@@ -194,6 +239,8 @@ export function studyTimerAction(input: TimerAction, now = Date.now()): TimerVie
 			throw new TimerActionError("unknown action");
 	}
 	commit(before, state);
+	const paused = !state.running && (input.action === "pause" || input.action === "toggle");
+	tell(before, state, paused ? "pause" : null, now);
 	return view(state, now, subjectSources(state));
 }
 

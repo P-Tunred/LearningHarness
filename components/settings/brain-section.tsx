@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import type { BrainSettings } from "@/src/core";
 import { CommitInput, SettingsRow } from "./controls.tsx";
+import { DailyLinkRow } from "./daily-link-row.tsx";
 
 interface BrainStatusView {
 	folder: string | null;
@@ -125,6 +126,7 @@ export function BrainSection({
 			<SettingsRow label="Letzter Eingang" testid="row-brain-import">
 				<span className="font-ui text-xs text-muted-foreground">{lastImport}</span>
 			</SettingsRow>
+			<DailyLinkRow />
 			{status?.exams && (status.exams.plans > 0 || status.exams.errors.length > 0) && (
 				<SettingsRow
 					label="Klausur-Aufträge"

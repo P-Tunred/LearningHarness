@@ -83,6 +83,8 @@ export interface TimerPiece extends TimerContext {
 	end: number;
 	/** When this piece went into a saved session; absent = not saved yet. */
 	savedAt?: number;
+	/** Daily's own clock ran for this time too, so Daily already counts it. */
+	daily?: true;
 }
 
 /** One saved study session: one subject on one local day. */
@@ -95,6 +97,8 @@ export interface SavedSession {
 	start: number;
 	end: number;
 	savedAt: number;
+	/** Counted by Daily's own clock: never exported as a session (no double). */
+	daily?: true;
 }
 
 export interface RunningPiece extends TimerContext {
@@ -103,6 +107,12 @@ export interface RunningPiece extends TimerContext {
 	beatAt: number;
 	/** Last input or scrolling in the window. */
 	activeAt: number;
+	/** Shared with Daily's clock (src/server/daily-link.ts). */
+	daily?: true;
+	/** Daily started this run while this chat was on screen. The chat keeps
+	 *  its own subject, so it does not take the run over until Paul opens
+	 *  another one. */
+	heldFor?: string;
 }
 
 export interface TimerState {
@@ -186,7 +196,7 @@ function close(state: TimerState, at: number): TimerState {
 	if (!r) return state;
 	const end = Math.max(r.start, at);
 	const pieces = end - r.start >= MIN_PIECE_MS
-		? [...state.pieces, { subject: r.subject, chatId: r.chatId, start: r.start, end }].slice(-MAX_PIECES)
+		? [...state.pieces, { subject: r.subject, chatId: r.chatId, start: r.start, end, ...(r.daily ? { daily: true as const } : {}) }].slice(-MAX_PIECES)
 		: state.pieces;
 	return { ...state, pieces, running: null, context: { subject: r.subject, chatId: r.chatId } };
 }
@@ -201,6 +211,9 @@ export function settle(state: TimerState, now: number): TimerState {
 	if (!r) return state;
 	const idleEnd = r.activeAt + IDLE_PAUSE_MS;
 	const staleEnd = r.beatAt + STALE_MS;
+	// Shared with Daily (Paul, 2026-12-26): learning on paper touches no key.
+	// Daily stops both clocks when the Mac locks, so idle never does.
+	if (r.daily) return now < staleEnd ? state : { ...close(state, r.beatAt), stopped: "asleep" };
 	if (now < idleEnd && now < staleEnd) return state;
 	// Whichever came first decides; idle never books past the last input.
 	if (idleEnd <= staleEnd) return { ...close(state, Math.min(r.activeAt, r.beatAt)), stopped: "idle" };
@@ -241,12 +254,53 @@ export function beat(state: TimerState, now: number, activeAt: number): TimerSta
 export function switchContext(state: TimerState, now: number, ctx: TimerContext): TimerState {
 	const s = settle(state, now);
 	if (ctx.chatId === null) return s;
+	if (s.running?.heldFor === ctx.chatId) return s;
 	const current = s.running ?? s.context;
 	if (current.chatId === ctx.chatId && current.subject === ctx.subject) return s;
 	if (!s.running) return { ...s, context: ctx };
-	const { activeAt } = s.running;
+	const { activeAt, daily } = s.running;
 	const next = close(s, now);
-	return { ...next, context: ctx, running: { ...ctx, start: now, beatAt: now, activeAt: Math.max(activeAt, now) } };
+	return { ...next, context: ctx, running: { ...ctx, start: now, beatAt: now, activeAt: Math.max(activeAt, now), ...(daily ? { daily } : {}) } };
+}
+
+// ─── Shared with Daily ──────────────────────────────────────────────────────
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether a subject here is Daily's subject: its name as a whole word
+ *  ("INTSEC Klausur 2027" is Daily's "INTSEC"). Daily matches the same way. */
+export function isDailySubject(subject: string | null, daily: string): boolean {
+	return !!subject && new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(daily)}($|[^\\p{L}\\p{N}])`, "iu").test(subject);
+}
+
+/** Start was pressed in Daily. The chat on screen keeps the time if it is the
+ *  same subject; otherwise the last used matching subject, or Daily's name. */
+export function startFromDaily(state: TimerState, now: number, daily: string, choices: readonly string[], since = now): TimerState {
+	const s = settle(state, now);
+	if (s.running && isDailySubject(s.running.subject, daily)) return markDaily(s, since);
+	const shown = s.running ?? s.context;
+	const open = s.running ? close(s, now) : s;
+	const beatAt = { start: now, beatAt: now, activeAt: now, daily: true as const };
+	if (isDailySubject(shown.subject, daily)) return { ...open, stopped: null, running: { subject: shown.subject, chatId: shown.chatId, ...beatAt } };
+	const used = [...s.pieces].reverse().find((p) => isDailySubject(p.subject, daily))?.subject;
+	const subject = used ?? choices.find((c) => isDailySubject(c, daily)) ?? daily;
+	return { ...open, stopped: null, running: { subject, chatId: null, ...beatAt, ...(shown.chatId ? { heldFor: shown.chatId } : {}) } };
+}
+
+/** Two clocks never start in the same millisecond. */
+const SAME_START_MS = 5_000;
+
+/** Daily confirmed that its clock runs since `since`: that time is Daily's.
+ *  What ran here before that stays ours and goes out as a session. */
+export function markDaily(state: TimerState, since: number): TimerState {
+	const mine = (p: { start: number; daily?: true; savedAt?: number }) => !p.daily && p.savedAt === undefined && p.start >= since - SAME_START_MS;
+	const r = state.running;
+	if ((!r || r.daily) && !state.pieces.some(mine)) return state;
+	const pieces = state.pieces.map((p) => (mine(p) ? { ...p, daily: true as const } : p));
+	if (!r || r.daily) return { ...state, pieces };
+	if (r.start >= since - SAME_START_MS) return { ...state, pieces, running: { ...r, daily: true } };
+	const split = close({ ...state, pieces }, since);
+	return { ...split, context: state.context, running: { ...r, start: since, beatAt: Math.max(r.beatAt, since), activeAt: Math.max(r.activeAt, since), daily: true } };
 }
 
 /**
@@ -255,8 +309,13 @@ export function switchContext(state: TimerState, now: number, ctx: TimerContext)
  * same learning, just named now). Saved time stays as it was saved.
  */
 export function assignSubject(state: TimerState, now: number, chatId: string | null, subject: string | null): TimerState {
-	const s = settle(state, now);
+	const settled = settle(state, now);
 	const name = subject?.trim() || null;
+	// Naming the chat on screen while Daily's run is held for another subject:
+	// that is Paul saying what he learns now.
+	const s = settled.running && chatId && settled.running.heldFor === chatId
+		? switchContext({ ...settled, running: { ...settled.running, heldFor: undefined } }, now, { chatId, subject: name })
+		: settled;
 	const chatSubjects = { ...s.chatSubjects };
 	if (chatId) {
 		if (name) chatSubjects[chatId] = name;
@@ -276,14 +335,14 @@ export function assignSubject(state: TimerState, now: number, chatId: string | n
  *  sessions, one per local day and subject. Too short to round to a minute:
  *  marked saved, no session. */
 function book(state: TimerState, now: number, pick: (p: TimerPiece) => boolean): TimerState {
-	const groups = new Map<string, { subject: string; day: string; ms: number; start: number; end: number }>();
+	const groups = new Map<string, { subject: string; day: string; ms: number; start: number; end: number; daily: boolean }>();
 	let touched = false;
 	const pieces = state.pieces.map((p) => {
 		if (p.savedAt !== undefined || p.subject === null || !pick(p)) return p;
 		touched = true;
 		for (const [day, from, to] of segments(p)) {
-			const key = `${day}|${p.subject}`;
-			const g = groups.get(key) ?? { subject: p.subject, day, ms: 0, start: from, end: to };
+			const key = `${day}|${p.subject}|${p.daily ? "daily" : ""}`;
+			const g = groups.get(key) ?? { subject: p.subject, day, ms: 0, start: from, end: to, daily: !!p.daily };
 			groups.set(key, { ...g, ms: g.ms + (to - from), start: Math.min(g.start, from), end: Math.max(g.end, to) });
 		}
 		return { ...p, savedAt: now };
@@ -293,7 +352,7 @@ function book(state: TimerState, now: number, pick: (p: TimerPiece) => boolean):
 	for (const g of groups.values()) {
 		const minutes = Math.round(g.ms / 60_000);
 		if (minutes < 1) continue;
-		fresh.push({ id: `${now.toString(36)}-${fresh.length}`, subject: g.subject, day: g.day, minutes, start: g.start, end: g.end, savedAt: now });
+		fresh.push({ id: `${now.toString(36)}-${fresh.length}`, subject: g.subject, day: g.day, minutes, start: g.start, end: g.end, savedAt: now, ...(g.daily ? { daily: true as const } : {}) });
 	}
 	return { ...state, pieces, sessions: [...state.sessions, ...fresh].slice(-MAX_SESSIONS) };
 }
@@ -354,7 +413,7 @@ function segments(piece: Pick<TimerPiece, "start" | "end">): Array<[string, numb
 /** All pieces, the running one up to `now` included. */
 export function allPieces(state: TimerState, now: number): TimerPiece[] {
 	const r = state.running;
-	return r ? [...state.pieces, { subject: r.subject, chatId: r.chatId, start: r.start, end: Math.max(r.start, now) }] : state.pieces;
+	return r ? [...state.pieces, { subject: r.subject, chatId: r.chatId, start: r.start, end: Math.max(r.start, now), ...(r.daily ? { daily: true as const } : {}) }] : state.pieces;
 }
 
 /** Split a piece at local midnights: [day, ms][]. */
@@ -483,7 +542,7 @@ export function parseTimerState(raw: unknown): TimerState {
 				const end = num(p?.end);
 				if (start === null || end === null || end <= start) return [];
 				const savedAt = num(p.savedAt);
-				return [savedAt === null ? { ...ctx(p), start, end } : { ...ctx(p), start, end, savedAt }];
+				return [{ ...ctx(p), start, end, ...(savedAt === null ? {} : { savedAt }), ...(p.daily === true ? { daily: true as const } : {}) }];
 			})
 		: [];
 	const sessions = Array.isArray(r.sessions)
@@ -495,13 +554,13 @@ export function parseTimerState(raw: unknown): TimerState {
 				const end = num(x?.end);
 				const day = typeof x?.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.day) ? x.day : null;
 				if (!id || !subject || minutes === null || start === null || end === null || !day) return [];
-				return [{ id, subject: subject.trim(), day, minutes: Math.round(minutes), start, end, savedAt: num(x.savedAt) ?? end }];
+				return [{ id, subject: subject.trim(), day, minutes: Math.round(minutes), start, end, savedAt: num(x.savedAt) ?? end, ...(x.daily === true ? { daily: true as const } : {}) }];
 			})
 		: [];
 	let running: RunningPiece | null = null;
 	const rr = r.running as Partial<RunningPiece> | null | undefined;
 	const rs = num(rr?.start);
-	if (rr && rs !== null) running = { ...ctx(rr), start: rs, beatAt: num(rr.beatAt) ?? rs, activeAt: num(rr.activeAt) ?? rs };
+	if (rr && rs !== null) running = { ...ctx(rr), start: rs, beatAt: num(rr.beatAt) ?? rs, activeAt: num(rr.activeAt) ?? rs, ...(rr.daily === true ? { daily: true as const } : {}), ...(str(rr.heldFor) ? { heldFor: str(rr.heldFor)! } : {}) };
 	const chatSubjects: Record<string, string> = {};
 	if (r.chatSubjects && typeof r.chatSubjects === "object") {
 		for (const [k, v] of Object.entries(r.chatSubjects)) if (str(v)) chatSubjects[k] = (v as string).trim();
