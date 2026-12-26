@@ -658,7 +658,8 @@ export function buildBrainExport(input: BrainExportInput): BrainExport {
 		timer: {
 			byDay: timerByDay(timerPieces, timerSince),
 			sessions: (input.timerSessions ?? [])
-				.filter((s) => s.day >= timerSince)
+				// Time Daily's own clock counted is not sent again.
+				.filter((s) => s.day >= timerSince && !s.daily)
 				.map((s) => ({ id: s.id, subject: s.subject, day: s.day, minutes: s.minutes, start: new Date(s.start).toISOString() })),
 		},
 		sessions: sessionRows.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)),

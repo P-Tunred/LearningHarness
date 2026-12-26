@@ -58,4 +58,5 @@ export { customProviderGet, customProviderMutation } from "./custom-provider-htt
 export { brainStatus, examProgressNow, openQuestionsOf, startBrainSync, type BrainStatus } from "./brain.ts";
 export { examOpeningPrompt } from "./exam-plans.ts";
 // Study timer (fork addition): measured learning time per subject.
+export { dailyLinkStatus, parseLinkCode, setDailyLink, type DailyLinkStatus } from "./daily-link.ts";
 export { TimerActionError, parseTimerAction, studyTimerAction, studyTimerView, type TimerView } from "./study-timer.ts";
