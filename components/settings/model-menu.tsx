@@ -19,8 +19,8 @@
  * menu is open.
  */
 
-import { useEffect, useRef, useState } from "react";
-import type { ModelCatalogEntry } from "@/src/core";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { CatalogProvider, ModelCatalogEntry } from "@/src/core";
 import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
 import { SearchMenuList } from "./search-menu-list";
@@ -41,6 +41,7 @@ export function ModelMenuList({
 	onPick,
 	footer,
 	vision,
+	hint,
 }: {
 	/** The full catalog — undefined while it loads. */
 	models: ModelCatalogEntry[] | undefined;
@@ -59,6 +60,8 @@ export function ModelMenuList({
 	 *  custom-endpoint model, whose capability the endpoint may not report.
 	 *  Image-capable ones float to the top. */
 	vision?: boolean;
+	/** A row between the list and the footer (the Gemini setup row). */
+	hint?: ReactNode;
 }) {
 	// Vision slot: built-ins must report image input; custom-endpoint models
 	// stay selectable (the endpoint may not report a modality). Image-capable
@@ -95,10 +98,36 @@ export function ModelMenuList({
 					</span>
 				</>}
 			/>
+			{hint}
 			{footer && (
 				<div className="mt-1 border-t px-2 pt-1.5 text-xs text-muted-foreground">{footer}</div>
 			)}
 		</>
+	);
+}
+
+/** The env var Google's key rides in — also its row on the Keys page. */
+export const GEMINI_KEY_ID = "GEMINI_API_KEY";
+
+/** Gemini, visible before it is set up (fork addition, Paul 2026-12-26:
+ *  "ich habe noch immer kein Gemini als Auswahl"). The picker lists only
+ *  providers with a key, so Gemini was nowhere to be found. This row says
+ *  what is missing and leads to the field that takes it. */
+export function GeminiSetupRow({ providers, onOpen }: { providers: readonly CatalogProvider[] | undefined; onOpen: () => void }) {
+	if (!providers?.some((p) => p.id === "google" && !p.keyPresent)) return null;
+	return (
+		<button
+			type="button"
+			data-testid="gemini-setup"
+			onClick={onOpen}
+			className="mt-1 flex flex-col rounded-lg border border-dashed px-2 py-1.5 text-left transition-colors hover:border-muted-foreground/50 hover:bg-muted focus-visible:border-muted-foreground/50 focus-visible:bg-muted"
+		>
+			<span className="flex items-center justify-between gap-2">
+				<span className="text-card-foreground">Gemini 4 Hydrogen, 3.8 Flash</span>
+				<span className="shrink-0 text-muted-foreground">Set up →</span>
+			</span>
+			<span className="text-muted-foreground">Needs a free key from Google AI Studio</span>
+		</button>
 	);
 }
 

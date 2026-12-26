@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
-import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
+import { GEMINI_KEY_ID, GeminiSetupRow, ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
+import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { Hint } from "@/components/ui/hint";
@@ -39,6 +40,7 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  */
 export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
 	const { catalog, refresh } = useModelCatalog();
+	const { open: openSettings } = useSettingsDialog();
 	const [models, setModels] = useState<ModelsSettings | undefined>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
@@ -343,6 +345,15 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						effectiveId={effectiveId}
 						effectiveProvider={effectiveProvider}
 						onPick={pickModel}
+						hint={
+							<GeminiSetupRow
+								providers={catalog?.providers}
+								onOpen={() => {
+									setOpen(null);
+									openSettings("keys", GEMINI_KEY_ID);
+								}}
+							/>
+						}
 						footer={
 							catalog && catalog.models.length === 0
 								? "No models — add a provider key in Keys"
