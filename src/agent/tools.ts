@@ -19,6 +19,8 @@ import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type Visua
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
 import { openQuestionsTool } from "./tools/open-questions.ts";
+import { withdrawQuestionTool } from "./tools/withdraw-question.ts";
+import type { QuestionCheck } from "./subagents/question-checker.ts";
 import { topicStatusTool } from "./tools/topic-status.ts";
 import type { TopicStatus } from "../core/topic-status.ts";
 import { proberGraphTools } from "./tools/graph.ts";
@@ -205,19 +207,26 @@ function explainDescription(name: "explain" | "recall", nodeId: boolean): string
  *  that habit (the tools_fails_2 incident). Distinct names make the
  *  phase boundary visible in the transcript itself: history written by
  *  `probe` never lies about what `quiz` requires. */
-export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
-	name: "probe",
-	label: "probe",
-	description: quizDescription({ name: "probe", nodeId: false, types: false }),
-	parameters: probeQuizInputSchema,
-	prepareArguments: prepareQuestionArguments,
-	executionMode: "sequential",
-	execute: async (_toolCallId, input) => {
-		const problems = quizInputProblems(input);
-		if (problems.length > 0) return invalidInputResult("probe", problems);
-		return questionResult();
-	},
-};
+export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = probeQuizToolFor();
+
+/** The same with a second look at the content (`check`, fork addition
+ *  2026-12-26): a question another model solves differently goes back. */
+export function probeQuizToolFor(check?: QuestionCheck): AgentTool<typeof probeQuizInputSchema> {
+	return {
+		name: "probe",
+		label: "probe",
+		description: quizDescription({ name: "probe", nodeId: false, types: false }),
+		parameters: probeQuizInputSchema,
+		prepareArguments: prepareQuestionArguments,
+		executionMode: "sequential",
+		execute: async (_toolCallId, input, signal) => {
+			const problems = quizInputProblems(input);
+			if (problems.length > 0) return invalidInputResult("probe", problems);
+			const objection = await check?.(input, signal);
+			return objection ? invalidInputResult("probe", [objection]) : questionResult();
+		},
+	};
+}
 
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
@@ -279,6 +288,8 @@ export interface ProberToolContext extends ProbeDoneContext {
 	 *  master switch AND the agent.graphTools toggle (settings-resolution).
 	 *  Absent = the gate is closed, no map tools (tests drive this seam). */
 	graphStore?: GraphStore;
+	/** Fork addition (2026-12-26): the second look at each question. */
+	checkQuestion?: QuestionCheck;
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -313,7 +324,7 @@ export function createProberTools(
 	// differently-typed literals makes the whole object's type a union —
 	// unusable as Record<string, AgentTool<any>> downstream).
 	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool };
+		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizToolFor(ctx.checkQuestion) };
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry — every tool,
 	// not just the one the latest wobble incident landed on.
@@ -375,7 +386,7 @@ function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeI
  *  nodeId is REQUIRED (owner ruling 2026-09-26): the untagged ad-hoc quiz is
  *  gone — off-map checks route through ask_user_question, and the teach
  *  seam (first tagged quiz) is structurally guaranteed. */
-export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): AgentTool<typeof quizInputObject> {
+export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore"> & { checkQuestion?: QuestionCheck }): AgentTool<typeof quizInputObject> {
 	return {
 		name: "quiz",
 		label: "quiz",
@@ -383,12 +394,14 @@ export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStor
 		parameters: quizInputObject,
 		prepareArguments: prepareQuestionArguments,
 		executionMode: "sequential",
-		execute: async (_toolCallId, input) => {
+		execute: async (_toolCallId, input, signal) => {
 			const problems = [...quizInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
 			if (problems.length > 0) return invalidInputResult("quiz", problems);
-			return questionResult();
+			// The form is fine — a second look at the content (2026-12-26).
+			const objection = await ctx.checkQuestion?.(input, signal);
+			return objection ? invalidInputResult("quiz", [objection]) : questionResult();
 		},
 	};
 }
@@ -407,6 +420,9 @@ export interface TeacherToolContext extends PlanToolContext {
 	 *  this chat belongs to — present only in exam topic chats, and only
 	 *  then is topic_status registered. */
 	topicStatus?: () => TopicStatus | null;
+	/** Fork addition (Paul, 2026-12-26): the second look at each quiz
+	 *  (subagents/question-checker.ts). Absent = form checks only. */
+	checkQuestion?: QuestionCheck;
 }
 
 /**
@@ -468,7 +484,7 @@ export function createTeacherTools(
 			// Fork addition (Paul, 2026-11-09): the learner's open questions.
 			// The re-ask path (quiz.revisits) exists in multiple-choice
 			// mechanics only — free recall is not graded, so it cannot close one.
-			...(mechanics === "choice" ? { open_questions: openQuestionsTool(ctx) } : {}),
+			...(mechanics === "choice" ? { open_questions: openQuestionsTool(ctx), withdraw_question: withdrawQuestionTool(ctx) } : {}),
 			...(ctx.topicStatus ? { topic_status: topicStatusTool(ctx.topicStatus) } : {}),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
 		},

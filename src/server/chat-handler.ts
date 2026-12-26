@@ -13,6 +13,7 @@ import { chatGPTStreamError } from "../agent/chatgpt-stream.ts";
 import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
+import { questionChecker } from "../agent/subagents/question-checker.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
 import {
@@ -487,6 +488,9 @@ export async function handleChatInput(
 	// split, no plan/question/job tools; the whole registry is
 	// problem + conclude. buildAgent stays honored (the test seam is
 	// uniform across kinds).
+	// Fork addition (Paul, 2026-12-26): every quiz gets a second look before
+	// he sees it — solved blind by the questionChecker role's model.
+	const checkQuestion = questionChecker(() => resolveEngine("questionChecker"));
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
 		: record.kind === "practice"
@@ -525,6 +529,7 @@ export async function handleChatInput(
 						searchAvailable,
 						// Fork addition: live exam topic numbers (topic_status).
 						...(examTopic ? { topicStatus: () => topicStatusNow(chatId) } : {}),
+						checkQuestion,
 					},
 					agentOpts,
 				)
@@ -543,6 +548,7 @@ export async function handleChatInput(
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.
 						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+						checkQuestion,
 					},
 					agentOpts,
 				);

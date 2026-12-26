@@ -73,6 +73,7 @@ import { CoverageRing } from "@/components/extraction-coverage";
 import { Button } from "@/components/ui/button";
 import {
 	activeProblemOf,
+	SECOND_LOOK_MARK,
 	pendingQuestionOf,
 	malformedQuestionsOf,
 	dismissedAnswer,
@@ -1550,7 +1551,7 @@ export function Chat({
 												) {
 													return (
 														<SystemLine key={`retry-${pi}`} testId="tool-retry">
-															Retrying…
+															{part.errorText?.includes(SECOND_LOOK_MARK) ? "Checked the question — rewriting it…" : "Retrying…"}
 														</SystemLine>
 													);
 												}
@@ -1606,6 +1607,11 @@ export function Chat({
 														}
 														return null;
 													}
+													case "tool-withdraw_question":
+														// A faulty question taken out of the count (2026-12-26).
+														return part.state === "output-available" ? (
+															<SystemLine key={pi} testId="question-withdrawn">Question withdrawn — it no longer counts.</SystemLine>
+														) : null;
 													default: {
 														// A tool call being WRITTEN (owner, streaming round 2026-10-01):
 														// input-streaming spans the whole execution, and the live card —

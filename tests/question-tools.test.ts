@@ -296,10 +296,10 @@ describe("tool toggles (core/pending.ts + factories)", () => {
 		};
 		const full = Object.keys(createTeacherTools(ctx)).sort();
 		// open_questions (fork addition): multiple-choice mechanics only.
-		assert.deepEqual(full, ["ask_user_question", "demo", "find", "grep", "ls", "open_questions", "pdf", "plan_init", "quiz", "read", "research", "visual"]);
+		assert.deepEqual(full, ["ask_user_question", "demo", "find", "grep", "ls", "open_questions", "pdf", "plan_init", "quiz", "read", "research", "visual", "withdraw_question"]);
 
 		const noResearch = Object.keys(createTeacherTools(ctx, { research: false })).sort();
-		assert.deepEqual(noResearch, ["ask_user_question", "demo", "find", "grep", "ls", "open_questions", "pdf", "plan_init", "quiz", "read", "visual"]);
+		assert.deepEqual(noResearch, ["ask_user_question", "demo", "find", "grep", "ls", "open_questions", "pdf", "plan_init", "quiz", "read", "visual", "withdraw_question"]);
 
 		// absent = enabled: an empty record and undefined behave identically
 		assert.deepEqual(
