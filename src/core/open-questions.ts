@@ -13,6 +13,13 @@
  *    REPLACES the open check's result — for understanding too: a question
  *    counts once, with its latest answer. Right and sure closes it; wrong
  *    or unsure keeps it open with the newest reason.
+ *  - "I don't know" counts as NOT understood until re-asked (Paul,
+ *    2026-12-26): before, a topic with two open "I don't know" still
+ *    showed 100 % understood.
+ *  - A WITHDRAWN question (withdraw_question: the tutor found that the
+ *    question or its answer key was wrong) counts nowhere: not as right,
+ *    not as wrong, not as open. A re-ask it replaced keeps its earlier
+ *    result. The step keeps its credit — he did work on it.
  *  - The id of an open question is the tool call id of the question that
  *    first opened it — stable for the life of the chat.
  *
@@ -49,6 +56,13 @@ export interface QuestionLedger {
 	open: OpenQuestion[];
 	/** Plan nodes with at least one answered question (any answer). */
 	answeredNodes: Set<string>;
+	/** Plan nodes with at least one answered CHECK — the step was taught
+	 *  and tested, not only guessed at beforehand. */
+	checkedNodes: Set<string>;
+	/** Answered checks, oldest first — what withdraw_question can name. */
+	checks: Array<{ id: string; question: string }>;
+	/** Ids of withdrawn questions. */
+	withdrawn: ReadonlySet<string>;
 	/** A re-ask's own call id → the original question's id. The tutor may
 	 *  name either when it re-asks again (it sees the newest call). */
 	aliases: ReadonlyMap<string, string>;
@@ -100,8 +114,8 @@ interface Item {
 	id: string;
 	question: string;
 	nodeId?: string;
-	/** null = not graded ("I don't know"). */
-	correct: boolean | null;
+	/** "I don't know" is false: not understood (yet). */
+	correct: boolean;
 	reason: OpenReason | null;
 	confidence?: number;
 	answeredAt?: string;
@@ -132,8 +146,24 @@ export function matchQuestionId(given: string, known: Iterable<string>): string 
 	return fits.length === 1 ? fits[0]! : null;
 }
 
+/** The tool that takes a faulty question out of the count. */
+export const WITHDRAW_TOOL = "withdraw_question";
+
+/** The questions the tutor withdrew (its tool results name them). */
+function withdrawnQuestions(messages: readonly unknown[]): Set<string> {
+	const out = new Set<string>();
+	for (const m of messages) {
+		const msg = m as { role?: unknown; toolName?: unknown; isError?: unknown; details?: unknown };
+		if (msg.role !== "toolResult" || msg.toolName !== WITHDRAW_TOOL || msg.isError === true) continue;
+		const id = text((msg.details as { withdrawn?: unknown } | null)?.withdrawn);
+		if (id) out.add(id);
+	}
+	return out;
+}
+
 export function questionLedger(messages: readonly unknown[]): QuestionLedger {
 	const calls = questionCalls(messages);
+	const withdrawn = withdrawnQuestions(messages);
 	const items = new Map<string, Item>();
 	const aliases = new Map<string, string>();
 	const resolve = (raw: string) => {
@@ -141,6 +171,8 @@ export function questionLedger(messages: readonly unknown[]): QuestionLedger {
 		return aliases.get(id) ?? id;
 	};
 	const answeredNodes = new Set<string>();
+	const checkedNodes = new Set<string>();
+	const checks: Array<{ id: string; question: string }> = [];
 	let questions = 0;
 	for (const m of messages) {
 		const msg = m as { role?: unknown; details?: unknown; toolCallId?: unknown; toolName?: unknown };
@@ -152,15 +184,18 @@ export function questionLedger(messages: readonly unknown[]): QuestionLedger {
 		const call: Call = calls.get(id) ?? { name: typeof msg.toolName === "string" ? msg.toolName : "" };
 		if (call.nodeId) answeredNodes.add(call.nodeId);
 		if (!isCheck(call)) continue;
+		if (call.nodeId) checkedNodes.add(call.nodeId);
 		const confidence = typeof d.confidence === "number" && Number.isFinite(d.confidence) ? d.confidence : undefined;
 		let reason: OpenReason | null = null;
-		let correct: boolean | null = null;
+		let correct = false;
 		if (d.dontKnow === true) reason = "dontKnow";
 		else if (typeof d.correct === "boolean") {
 			correct = d.correct;
 			if (!d.correct) reason = "incorrect";
 			else if (confidence !== undefined && confidence < LOW_CONFIDENCE) reason = "lowConfidence";
 		} else continue; // ungraded (free recall): neither opens nor closes
+		checks.push({ id, question: d.questionText.trim() });
+		if (withdrawn.has(id)) continue;
 		const answeredAt = text(d.answeredAt);
 		const result = { correct, reason, ...(confidence !== undefined ? { confidence } : {}), ...(answeredAt ? { answeredAt } : {}) };
 		// A re-ask of an open check REPLACES its result: the old answer no
@@ -187,10 +222,13 @@ export function questionLedger(messages: readonly unknown[]): QuestionLedger {
 		}));
 	return {
 		questions,
-		graded: all.filter((i) => i.correct !== null).length,
-		correct: all.filter((i) => i.correct === true).length,
+		graded: all.length,
+		correct: all.filter((i) => i.correct).length,
 		open,
 		answeredNodes,
+		checkedNodes,
+		checks,
+		withdrawn,
 		aliases,
 	};
 }

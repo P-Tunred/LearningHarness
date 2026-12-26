@@ -438,6 +438,16 @@ export function KeysSection({
 	useEffect(() => {
 		if (initialRow !== undefined) setOpenRow(initialRow);
 	}, [initialRow]);
+	// A deep-linked PROVIDER without a key has no row to unfold yet — open
+	// its paste field instead (the picker's Gemini row lands here). Once per
+	// link: a cancelled field must not spring open again on the next reload.
+	const seededRow = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!initialRow || statuses === null || providers === undefined || seededRow.current === initialRow) return;
+		seededRow.current = initialRow;
+		const target = classifyKeys(statuses, providers).addable.find((p) => p.envVar === initialRow);
+		if (target) setAdding(target);
+	}, [initialRow, statuses, providers]);
 
 	async function saveKey(id: string, value: string): Promise<string | null> {
 		const res = await fetch(`/api/keys/${id}`, {
@@ -562,6 +572,16 @@ export function KeysSection({
 						<span className="shrink-0 font-ui text-xs text-foreground">{adding.label}</span>
 						<AddProviderEditor provider={adding} onSave={(v) => void saveNewProvider(adding, v)} onCancel={() => setAdding(null)} error={addError} />
 					</div>
+				)}
+				{adding?.id === "google" && (
+					<p data-testid="gemini-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
+						Create a <a
+							href="https://aistudio.google.com/apikey"
+							target="_blank"
+							rel="noreferrer"
+							className="underline underline-offset-2 hover:text-foreground"
+						>Gemini API key</a> in Google AI Studio and paste it above. Gemini 4 Hydrogen and 3.8 Flash are free with it; on the free tier Google may use what you send to improve its products.
+					</p>
 				)}
 				{unknownRows.length > 0 && <div data-testid="group-unknown-keys">
 					{unknownRows.map((status) => <div key={status.id} data-testid={`unknown-${status.id}`} className="flex items-center justify-between gap-3 px-1 py-1.5 opacity-40">

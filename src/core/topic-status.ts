@@ -67,7 +67,7 @@ export function examTopicPromptNote(exam: string, topic: string): string {
 		"## Exam topic",
 		`This session is the topic "${topic}" of the learner's exam plan "${exam}". LearnHarness counts the topic as FINISHED only when ` +
 			`worked through × understood ≥ ${pct(TOPIC_FINISHED_AT)} and no open questions remain. Understood = the share of right answers to ` +
-			"check questions (predictions and probe questions do not count; a re-asked open question counts with its latest answer). " +
+			"check questions (I don't know counts as not right; predictions, probe questions and withdrawn questions do not count; a re-asked open question counts with its latest answer). " +
 			"Open = check questions answered wrong, with I don't know, or right but unsure — until re-asked and answered right and sure.",
 		"While teaching: before you tell the learner that the topic, focus or session is done or finished, call topic_status. If it is " +
 			"not finished, do not call it done — say in numbers what is still missing and offer to work on it (for open questions: list " +
